@@ -78,22 +78,23 @@ namespace imgcore {
 		char* value = nullptr;
 		size_t len = 0;
 		if (_dupenv_s(&value, &len, "IMGCORE_SCANNER") != 0 || !value) {
-			return ScannerBackend::Legacy;
+			return ScannerBackend::OpenCV;
 		}
 		name.assign(value);
 		std::free(value);
 #else
 		const char* raw = std::getenv("IMGCORE_SCANNER");
-		if (!raw || !*raw) return ScannerBackend::Legacy;
+		if (!raw || !*raw) return ScannerBackend::OpenCV;
 		name.assign(raw);
 #endif
-		if (name.empty()) return ScannerBackend::Legacy;
+		if (name.empty()) return ScannerBackend::OpenCV;
 
 		std::transform(name.begin(), name.end(), name.begin(),
 			[](unsigned char c) { return static_cast<char>(std::tolower(c)); });
 
 		if (name == "cv" || name == "opencv") return ScannerBackend::OpenCV;
-		return ScannerBackend::Legacy;
+		if (name == "legacy") return ScannerBackend::Legacy;
+		return ScannerBackend::OpenCV;
 	}
 
 }  // namespace imgcore
