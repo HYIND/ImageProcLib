@@ -127,6 +127,3 @@ copy onnx\doc_unet.onnx ..\bin\model\doc_unet.onnx
 - 四边形拟合依赖 `approxPolyDP` + 凸包 + 校验评分，属于启发式；对遮挡、强透视、低对比度场景可能失效，尚未接入独立分割模型或更强拟合。
 - 训练数据为单类前景二分类（background / paper），未区分多张纸实例。
 
-## License
-
-[MIT](LICENSE)
