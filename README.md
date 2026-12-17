@@ -4,7 +4,13 @@
 
 核心检测采用 **MobileNetV3-Small + UNet** 分类语义分割模型，经 ONNX Runtime 部署，支持模型不可用情况下回退传统图像处理提取流程。
 
+
+
 ## 功能
+
+![](https://github.com/HYIND/ImageProcLib/blob/master/Screenshot/image1.png?raw=true)
+![](https://github.com/HYIND/ImageProcLib/blob/master/Screenshot/image2.png?raw=true)
+![](https://github.com/HYIND/ImageProcLib/blob/master/Screenshot/image3.png?raw=true)
 
 - **实时预览与自动检测**：摄像头画面中自动定位纸张的四个角，四角顺序固定为左上、右上、右下、左下
 - **手动干预**：`Freeze` 冻结画面后可拖动角点微调，`Auto Detect` 放弃手动修改恢复自动检测
