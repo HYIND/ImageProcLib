@@ -1,0 +1,41 @@
+# ---------- 构建产物 / IDE ----------
+build/
+out/
+.vs/
+.vscode/
+.idea/
+CMakeUserPresets.json
+*.user
+*.suo
+*.log
+Thumbs.db
+.DS_Store
+
+# ---------- 依赖与运行库 ----------
+bin/
+libs/
+
+# ---------- Python ----------
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ipynb_checkpoints/
+
+# ---------- 训练数据与产物 ----------
+/MobileNetV3-UNet/download/
+/MobileNetV3-UNet/data/
+/MobileNetV3-UNet/checkpoints*/
+/MobileNetV3-UNet/log/
+/MobileNetV3-UNet/eval/
+/MobileNetV3-UNet/eval_system/
+/MobileNetV3-UNet/onnx/
+
+# 模型权重 / 导出模型
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.onnx.data
+*.engine
+*.trt

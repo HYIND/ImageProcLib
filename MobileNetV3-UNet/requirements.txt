@@ -1,0 +1,14 @@
+# PyTorch 使用 CUDA 13.2 运行时（wheel 自带 CUDA，无需单独安装 CUDA Toolkit）
+--extra-index-url https://download.pytorch.org/whl/cu132
+
+torch
+torchvision
+timm
+segmentation-models-pytorch
+Pillow
+numpy
+opencv-python-headless
+tqdm
+psutil
+onnx
+onnxruntime
