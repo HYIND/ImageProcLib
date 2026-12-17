@@ -6,6 +6,7 @@
 #include <QImage>
 #include <QMainWindow>
 
+#include "detectworker.h"
 #include "imgcore/IScanner.h"
 #include "imgcore/Scanner.h"
 #include "imgcore/ScannerFactory.h"
@@ -20,6 +21,7 @@ class QMediaCaptureSession;
 class QVideoSink;
 class QVideoFrame;
 class QTimer;
+class QThread;
 
 class MainWindow : public QMainWindow {
 	Q_OBJECT
@@ -38,7 +40,13 @@ private:
 	void setFrozen(bool frozen);
 
 	void onVideoFrame(const QVideoFrame& frame);
-	void updateTimingPanel();
+	void onDetectResult(const scanapp::DetectResultPtr& result);
+	void suspendDetection();
+	void resumeDetection();
+	bool anyDebugViewSelected() const;
+	void refreshDisplay();
+	void applyDisplayImage(const QImage& image);
+	void updateTimingPanel(const imgcore::TimingReport& report);
 	void switchScannerBackend(imgcore::ScannerBackend backend);
 
 	VideoWidget* video_ = nullptr;
@@ -68,13 +76,17 @@ private:
 	imgcore::Quad quad_;
 	bool manualQuad_ = false;
 
+	// 异步检测：detect 在独立线程的 DetectWorker 里跑，GUI 线程只投递最新帧并接收结果
+	QThread* detectThread_ = nullptr;
+	scanapp::DetectWorker* detectWorker_ = nullptr;
+	quint64 detectEpoch_ = 0;               // 暂停/切后端时递增，丢弃旧 epoch 的在途结果
+	int suspendCount_ = 0;                  // 嵌套暂停计数（冻结 / 抓拍弹窗 / 切后端）
+	scanapp::DetectResultPtr latestResult_; // 最近一次有效检测结果（调试视图/候选四边形）
+
 	bool frozen_ = false;
 	QImage frozenImage_;               // 冻结时的画面
 	imgcore::ImageBuffer frozenBuffer_;  // 冻结时的 RGB8 帧，供 Capture 使用
 	QImage lastFrameImage_;            // 最近一帧实时画面
 	QImage lastDisplayImage_;          // 最近一次实际显示的画面（可能是某个 Debug View）
 	imgcore::ImageBuffer lastFrameBuffer_;  // 最近一帧实时 ImageBuffer
-
-	std::atomic<bool> framePending_{ false };
-	std::atomic<bool> captureRequested_{ false };
 };

@@ -22,13 +22,13 @@
 #include <QFontMetrics>
 #include <QHeaderView>
 #include <QMenu>
-#include <QMetaObject>
 #include <QPainter>
 #include <QPolygonF>
 #include <QSize>
 #include <QStatusBar>
 #include <QTableWidget>
 #include <QTableWidgetItem>
+#include <QThread>
 #include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
@@ -293,7 +293,17 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
 		debugButton_->setText(tr("Debug: %1").arg(name));
 		// 切换调试视图时自动退出冻结，恢复实时画面
 		if (freezeAction_ && freezeAction_->isChecked()) freezeAction_->setChecked(false);
+		refreshDisplay();
 		});
+
+	// 检测线程：GUI 线程只负责取帧 / 预览 / 交互，detect 在独立线程里按最小间隔异步执行
+	detectThread_ = new QThread(this);
+	detectWorker_ = new scanapp::DetectWorker();
+	detectWorker_->moveToThread(detectThread_);
+	connect(detectThread_, &QThread::started, detectWorker_, &scanapp::DetectWorker::start);
+	connect(detectThread_, &QThread::finished, detectWorker_, &QObject::deleteLater);
+	connect(detectWorker_, &scanapp::DetectWorker::resultReady, this, &MainWindow::onDetectResult);
+	detectThread_->start();
 
 	// 后端默认由环境变量 IMGCORE_SCANNER 决定（未设置时为 Legacy），运行中也可用工具栏切换
 	switchScannerBackend(imgcore::scannerBackendFromEnv());
@@ -321,6 +331,15 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
 
 MainWindow::~MainWindow() {
 	if (camera_) camera_->stop();
+	if (detectWorker_) {
+		// 等工作线程退出在途 detect 并停住后再销毁 scanner / 线程
+		detectWorker_->suspendAndWait();
+		detectWorker_->discardPending();
+	}
+	if (detectThread_) {
+		detectThread_->quit();
+		detectThread_->wait(3000);
+	}
 }
 
 void MainWindow::startCamera() {
@@ -395,8 +414,6 @@ void MainWindow::stopCamera() {
 		session_->deleteLater();
 		session_ = nullptr;
 	}
-	framePending_.store(false);
-	captureRequested_.store(false);
 	if (freezeAction_ && freezeAction_->isChecked()) freezeAction_->setChecked(false);
 	frozen_ = false;
 	frozenImage_ = QImage();
@@ -408,6 +425,9 @@ void MainWindow::stopCamera() {
 	// 清掉旧四边形与画面：下一次检测或重连后重新生成，避免残留旧坐标
 	quad_ = imgcore::Quad{};
 	manualQuad_ = false;
+	++detectEpoch_;  // 让断开前在途的检测结果失效
+	if (detectWorker_) detectWorker_->discardPending();
+	latestResult_.reset();
 	if (video_) {
 		video_->setImage(QImage());  // 显示 "Waiting for camera..."
 		video_->setQuad(quad_);
@@ -445,8 +465,31 @@ void MainWindow::requestCapture() {
 		handleCapture(frozenBuffer_);
 		return;
 	}
-	captureRequested_.store(true);
-	statusBar()->showMessage(tr("Capture requested..."));
+
+	if (lastFrameBuffer_.empty()) {
+		statusBar()->showMessage(tr("No live frame to capture yet"));
+		return;
+	}
+
+	// 抓拍预览期间暂停后台检测并等在途 detect 结束，保证 correct()/postprocess()
+	// 不会和检测线程同时访问 scanner_；弹窗关闭后恢复检测。
+	suspendDetection();
+	const imgcore::ImageBuffer frame = lastFrameBuffer_;
+
+	if (!manualQuad_) {
+		// 后台检测结果可能来自更早的一帧，这里对抓拍帧补一次同步 detect 让四边形对齐
+		if (scanner_) {
+			scanner_->setDebugViews(false);
+			const imgcore::Quad detected = scanner_->detect(frame);
+			if (detected.valid) {
+				quad_ = detected;
+				if (video_) video_->setQuad(quad_);
+			}
+		}
+	}
+
+	handleCapture(frame);
+	resumeDetection();
 }
 
 void MainWindow::setFrozen(bool frozen) {
@@ -458,6 +501,8 @@ void MainWindow::setFrozen(bool frozen) {
 			statusBar()->showMessage(tr("No live frame to freeze yet"));
 			return;
 		}
+		// 冻结期间暂停检测：画面与四边形都保持冻结瞬间的状态
+		suspendDetection();
 		frozen_ = true;
 		// 冻结当前实际显示的画面（可能是 Debug View），避免先闪回原始 camera 画面
 		frozenImage_ = lastDisplayImage_.isNull() ? lastFrameImage_ : lastDisplayImage_;
@@ -471,6 +516,8 @@ void MainWindow::setFrozen(bool frozen) {
 		frozenImage_ = QImage();
 		frozenBuffer_ = imgcore::ImageBuffer{};
 		video_->setQuad(quad_);
+		resumeDetection();
+		refreshDisplay();
 		statusBar()->showMessage(tr("Live"));
 	}
 }
@@ -517,81 +564,119 @@ void MainWindow::onVideoFrame(const QVideoFrame& frame) {
 	if (!frame.isValid()) return;
 	lastFrameMs_.store(steadyNowMs());         // 收到有效帧即认为相机在线（冻结期间也算）
 	if (frozen_) return;                       // 冻结期间忽略实时帧
-	if (framePending_.exchange(true)) return;  // 上一帧还没处理完，直接丢弃
 
 	QImage image = frame.toImage();
-	if (image.isNull()) {
-		framePending_.store(false);
+	if (image.isNull()) return;
+
+	lastFrameImage_ = image;
+	lastFrameBuffer_ = toImageBuffer(image);
+
+	// 预览与检测解耦：每帧立刻刷新预览，同时把最新帧投递给检测线程
+	// （检测线程只保留最新一帧，按最小间隔取走，中间帧自然被覆盖丢弃）。
+	if (detectWorker_) {
+		detectWorker_->submitFrame(lastFrameBuffer_, anyDebugViewSelected(), detectEpoch_);
+	}
+
+	if (cameraViewAction_->isChecked()) {
+		// Camera 视图：实时显示当前帧 + 最近一次检测到的四边形
+		applyDisplayImage(lastFrameImage_);
+	}
+	else if (lastDisplayImage_.isNull()) {
+		refreshDisplay();  // 还没有任何画面时的首帧占位
+	}
+	else {
+		video_->setQuad(quad_);  // Debug 视图画面由检测结果驱动，这里只更新角点叠加
+	}
+}
+
+void MainWindow::onDetectResult(const scanapp::DetectResultPtr& result) {
+	if (!result || result->epoch != detectEpoch_ || frozen_) return;
+
+	latestResult_ = result;
+	if (!manualQuad_ && result->quad.valid) {
+		quad_ = result->quad;
+	}
+
+	if (cameraViewAction_->isChecked()) {
+		video_->setQuad(quad_);  // 当前帧已在显示，只更新叠加的四边形
+	}
+	else {
+		refreshDisplay();        // Edge / Components / Hull / Quad 视图由检测结果刷新
+	}
+	updateTimingPanel(result->timings);
+}
+
+void MainWindow::suspendDetection() {
+	++suspendCount_;
+	++detectEpoch_;  // 让在途 / 已排队的结果失效，避免恢复后套用旧帧四边形
+	if (detectWorker_) {
+		detectWorker_->discardPending();
+		detectWorker_->suspendAndWait();
+	}
+}
+
+void MainWindow::resumeDetection() {
+	if (suspendCount_ <= 0) return;
+	if (detectWorker_) detectWorker_->resume();  // worker 内部同样按计数恢复
+	--suspendCount_;
+}
+
+bool MainWindow::anyDebugViewSelected() const {
+	return cameraViewAction_ && !cameraViewAction_->isChecked();
+}
+
+void MainWindow::refreshDisplay() {
+	if (frozen_ || lastFrameImage_.isNull()) return;
+
+	if (cameraViewAction_->isChecked() || !latestResult_ || !latestResult_->debugViews) {
+		applyDisplayImage(lastFrameImage_);
 		return;
 	}
 
-	QMetaObject::invokeMethod(
-		this,
-		[this, image = std::move(image)]() {
-			framePending_.store(false);
-			if (frozen_) return;               // 已冻结：丢弃冻结前排队但尚未执行的帧
-			lastFrameImage_ = image;
+	QImage display;
+	if (quadViewAction_->isChecked()) {
+		// Quad View：当前画面 + 所有候选四边形及评分
+		display = lastFrameImage_.convertToFormat(QImage::Format_RGB888);
+		drawQuadCandidates(display, latestResult_->candidates);
+	}
+	else {
+		// 显示优先级：Hull View > Components View > Edge View
+		const imgcore::ImageBuffer* view = nullptr;
+		if (hullViewAction_->isChecked()) view = &latestResult_->hulls;
+		else if (componentsViewAction_->isChecked()) view = &latestResult_->components;
+		else view = &latestResult_->edges;
 
-			const imgcore::ImageBuffer buffer = toImageBuffer(image);
-			lastFrameBuffer_ = buffer;
-
-			const bool showEdge = edgeViewAction_->isChecked();
-			const bool showComponents = componentsViewAction_->isChecked();
-			const bool showHulls = hullViewAction_->isChecked();
-			const bool showQuads = quadViewAction_->isChecked();
-			scanner_->setDebugViews(showEdge || showComponents || showHulls || showQuads);
-
-			const imgcore::Quad detected = scanner_->detect(buffer);
-			if (!manualQuad_ && detected.valid) {
-				quad_ = detected;
+		if (view && !view->empty()) {
+			const QImage viewImage = view->format() == imgcore::PixelFormat::RGB8
+				? rgbToQImage(*view)
+				: grayToQImage(*view);
+			if (!viewImage.isNull()) {
+				display = toFullSize(viewImage, lastFrameImage_.size());
 			}
+		}
+	}
+	applyDisplayImage(display.isNull() ? lastFrameImage_ : display);
+}
 
-			if (captureRequested_.exchange(false)) {
-				handleCapture(buffer);
-			}
-
-			QImage display = image;
-			if (showQuads) {
-				// Quad View：原始画面 + 所有候选四边形及置信度
-				display = image.convertToFormat(QImage::Format_RGB888);
-				drawQuadCandidates(display, scanner_->lastQuadCandidates());
-			}
-			else {
-				// 显示优先级：Hull View > Components View > Edge View
-				const imgcore::ImageBuffer* view = nullptr;
-				if (showHulls) view = scanner_->lastHullsView();
-				else if (showComponents) view = scanner_->lastComponentsView();
-				else if (showEdge) view = scanner_->lastEdges();
-
-				if (view && !view->empty()) {
-					const QImage viewImage = view->format() == imgcore::PixelFormat::RGB8
-						? rgbToQImage(*view)
-						: grayToQImage(*view);
-					if (!viewImage.isNull()) {
-						display = toFullSize(viewImage, image.size());
-					}
-				}
-			}
-			lastDisplayImage_ = display;
-			video_->setImage(display);
-			video_->setQuad(quad_);
-
-			updateTimingPanel();
-		},
-		Qt::QueuedConnection);
+void MainWindow::applyDisplayImage(const QImage& image) {
+	if (image.isNull() || !video_) return;
+	lastDisplayImage_ = image;
+	video_->setImage(image);
+	video_->setQuad(quad_);
 }
 
 void MainWindow::switchScannerBackend(imgcore::ScannerBackend backend) {
+	// 等后台 detect 退出后再替换 / 初始化 scanner，避免两个线程同时访问 scanner_
+	suspendDetection();
+
 	scanner_ = imgcore::createScanner(backend);
 	activeBackend_ = backend;
 
-	const bool debugViews = (edgeViewAction_ && edgeViewAction_->isChecked())
-		|| (componentsViewAction_ && componentsViewAction_->isChecked())
-		|| (hullViewAction_ && hullViewAction_->isChecked())
-		|| (quadViewAction_ && quadViewAction_->isChecked());
+	const bool debugViews = anyDebugViewSelected();
 	scanner_->setDebugViews(debugViews);
 	const QString modelPath = QCoreApplication::applicationDirPath() + QStringLiteral("/model/doc_unet.onnx");
 	scanner_->init(0.25f, modelPath.toStdString());
+	if (detectWorker_) detectWorker_->setScanner(scanner_.get());
 
 	if (legacyScannerAction_) legacyScannerAction_->setChecked(backend == imgcore::ScannerBackend::Legacy);
 	if (cvScannerAction_) cvScannerAction_->setChecked(backend == imgcore::ScannerBackend::OpenCV);
@@ -599,19 +684,20 @@ void MainWindow::switchScannerBackend(imgcore::ScannerBackend backend) {
 		scannerButton_->setText(tr("Scanner: %1").arg(QString::fromLatin1(imgcore::scannerBackendName(backend))));
 	}
 	if (timingTable_) timingTable_->setRowCount(0);
+	latestResult_.reset();
 
 	// 非手动编辑模式下清掉旧实现留下的四边形，等下一帧重新检测
 	if (!manualQuad_) {
 		quad_ = imgcore::Quad{};
 		if (video_) video_->setQuad(quad_);
 	}
+	resumeDetection();
 	if (statusBar()) {
 		statusBar()->showMessage(tr("Scanner backend: %1").arg(QString::fromLatin1(imgcore::scannerBackendName(backend))), 3000);
 	}
 }
 
-void MainWindow::updateTimingPanel() {
-	const imgcore::TimingReport report = scanner_->lastTimings();
+void MainWindow::updateTimingPanel(const imgcore::TimingReport& report) {
 	const int rows = static_cast<int>(report.nodes.size());
 	timingTable_->setRowCount(rows + 1);
 

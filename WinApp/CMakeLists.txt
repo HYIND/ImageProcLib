@@ -6,6 +6,8 @@ qt_add_executable(WinApp WIN32
     main.cpp
     mainwindow.h
     mainwindow.cpp
+    detectworker.h
+    detectworker.cpp
     capturedialog.h
     capturedialog.cpp
     videowidget.h

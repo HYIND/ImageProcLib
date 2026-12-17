@@ -45,7 +45,8 @@ ImageProcLib/
 │  ├─ include/imgcore/        # 图像缓冲、处理管线、ONNX 推理、四边形检测与文档增强
 │  └─ src/
 ├─ WinApp/                    # Windows 桌面前端（WinApp.exe / WinApp_d.exe）
-│  ├─ mainwindow.*            # 主窗口、相机采集、检测调度、调试视图、耗时面板
+│  ├─ mainwindow.*            # 主窗口、相机采集、预览调度、调试视图、耗时面板
+│  ├─ detectworker.*          # 检测线程：取最新帧按最小间隔执行 detect，结果跨线程回传
 │  ├─ capturedialog.*         # 矫正/增强预览与保存
 │  └─ videowidget.*           # 视频显示与角点拖动
 ├─ MobileNetV3-UNet/          # PyTorch 训练 / 评估 / ONNX 导出脚本
