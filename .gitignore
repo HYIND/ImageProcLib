@@ -39,3 +39,13 @@ __pycache__/
 *.onnx.data
 *.engine
 *.trt
+
+# ---------- Android ----------
+AndroidKeystore/
+
+# 签名/打包产物（app-release.apk、mapping.txt、native-debug-symbols.zip）
+/AndroidApp/app/release/
+
+/ThirdParty/opencv-android-sdk/
+# 第三方大依赖，不入库：clone 后运行 AndroidApp/scripts/prepare-deps.ps1 自动下载/复制
+/AndroidApp/app/src/main/jniLibs/

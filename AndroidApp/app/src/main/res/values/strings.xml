@@ -1,0 +1,33 @@
+<resources>
+    <string name="app_name">AndroidApp</string>
+    <string name="action_capture">拍摄</string>
+    <string name="action_retake">重拍</string>
+    <string name="action_correct">矫正</string>
+    <string name="action_enhance">文档增强…</string>
+    <string name="action_reset">重置</string>
+    <string name="action_back_edit">返回修改</string>
+    <string name="action_save">保存</string>
+    <string name="camera_requesting_permission">正在请求相机权限…</string>
+    <string name="camera_starting">正在打开相机…</string>
+    <string name="camera_ready">相机预览中</string>
+    <string name="camera_detected">已识别文档边界，点击拍摄</string>
+    <string name="camera_no_document">未识别到文档边界，请将文档完整置于画面中</string>
+    <string name="camera_permission_denied">相机权限被拒绝，请在系统设置中开启</string>
+    <string name="status_capturing">拍摄中…</string>
+    <string name="status_detecting">正在检测文档边界…</string>
+    <string name="hint_edit_quad">拖动四个角点调整文档边界</string>
+    <string name="status_correcting">正在矫正…</string>
+    <string name="status_processing">正在处理…</string>
+    <string name="status_saving">正在保存…</string>
+    <string name="status_preview_original">预览：原始矫正图</string>
+    <string name="status_preview_prefix">预览：</string>
+    <string name="correct_failed">矫正失败：四边形无效，请重新调整角点</string>
+    <string name="enhance_failed">处理失败</string>
+    <string name="enhance_title">文档增强</string>
+    <string name="enhance_shadow">去阴影</string>
+    <string name="enhance_gray">灰度化</string>
+    <string name="enhance_binarize">二值化</string>
+    <string name="enhance_hint">顺序：去阴影 → 灰度化 → 二值化；全部不勾选则不做处理。</string>
+    <string name="dialog_ok">确定</string>
+    <string name="dialog_cancel">取消</string>
+</resources>

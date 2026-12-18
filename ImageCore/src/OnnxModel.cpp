@@ -116,6 +116,7 @@ namespace imgcore {
 		Ort::SessionOptions makeOptions(bool withCuda) const {
 			Ort::SessionOptions opts;
 			opts.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
+#ifdef _WIN32
 			if (withCuda) {
 				Ort::CUDAProviderOptions cuda;
 				cuda.Update({
@@ -128,6 +129,10 @@ namespace imgcore {
 			else {
 				opts.SetIntraOpNumThreads(4);   // 仅 CPU 回退时生效
 			}
+#else
+			// Android 等非 Windows 平台：libonnxruntime.so 只有 CPU EP，不引用 CUDA 符号
+			opts.SetIntraOpNumThreads(4);
+#endif
 			return opts;
 		}
 
