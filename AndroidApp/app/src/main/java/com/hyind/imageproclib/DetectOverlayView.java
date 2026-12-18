@@ -12,7 +12,7 @@ import androidx.annotation.Nullable;
 
 /**
  * 相机页的实时检测叠加层：只画四边形，不画图（图像由 PreviewView 显示）。
- * 坐标映射与 PreviewView 的 fillCenter 一致：按 max 比例缩放并居中裁剪。
+ * 坐标映射与 PreviewView 的 fitCenter 一致：按 min 比例缩放并居中，完整显示整帧。
  * 四角顺序固定 TL / TR / BR / BL，坐标是分析帧（已旋转）的像素坐标。
  */
 public class DetectOverlayView extends View {
@@ -69,8 +69,8 @@ public class DetectOverlayView extends View {
             return;
         }
 
-        // fillCenter：取较大的缩放比铺满，居中裁剪（与 PreviewView 的 fillCenter 对齐）
-        final float scale = Math.max((float) getWidth() / imageWidth,
+        // fitCenter：取较小的缩放比完整显示整帧（与 PreviewView 的 fitCenter 对齐）
+        final float scale = Math.min((float) getWidth() / imageWidth,
                 (float) getHeight() / imageHeight);
         final float offsetX = (getWidth() - imageWidth * scale) * 0.5f;
         final float offsetY = (getHeight() - imageHeight * scale) * 0.5f;

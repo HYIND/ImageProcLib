@@ -653,7 +653,7 @@ namespace imgcore {
 		TimingReport report;
 		cv::Mat edges;
 
-		// 步骤 0：降采样
+		// 步骤 0：降采样（默认缩到一半）
 		const cv::Mat frameMat = viewOf(frame);
 		cv::Mat smallMat;
 		const auto tDown0 = Clock::now();

@@ -17,7 +17,7 @@
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent"
-        app:scaleType="fillCenter" />
+        app:scaleType="fitCenter" />
 
     <!-- 实时检测四边形叠加层（与预览铺满方式一致） -->
     <com.hyind.imageproclib.DetectOverlayView

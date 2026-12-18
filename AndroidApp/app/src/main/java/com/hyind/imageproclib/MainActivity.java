@@ -1,13 +1,19 @@
 package com.hyind.imageproclib;
 
 import android.Manifest;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
+import android.graphics.ImageFormat;
 import android.graphics.Matrix;
+import android.hardware.camera2.CameraCharacteristics;
+import android.hardware.camera2.CameraManager;
+import android.hardware.camera2.params.StreamConfigurationMap;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.util.Log;
+import android.util.Size;
 
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
@@ -18,6 +24,7 @@ import androidx.camera.core.ImageProxy;
 import androidx.camera.core.Preview;
 import androidx.camera.core.resolutionselector.AspectRatioStrategy;
 import androidx.camera.core.resolutionselector.ResolutionSelector;
+import androidx.camera.core.resolutionselector.ResolutionStrategy;
 import androidx.camera.lifecycle.ProcessCameraProvider;
 import androidx.core.content.ContextCompat;
 
@@ -51,10 +58,18 @@ public class MainActivity extends AppCompatActivity {
 
     /** 相机页实时检测间隔（毫秒），避免每帧都跑模型。 */
     private static final long LIVE_DETECT_INTERVAL_MS = 400L;
+    /** 预设分辨率档位（4:3，从高到低）；启动时逐级检查，选第一个设备支持的档位并固定使用。 */
+    private static final Size[] PRESET_RESOLUTIONS = {
+            new Size(1920, 1440),
+            new Size(1280, 960),
+            new Size(640, 480),
+    };
     /** 最近一次实时检测的时间（uptimeMillis），只在 cameraExecutor 线程读写。 */
     private volatile long lastLiveDetectMs = 0L;
     /** 最近一次实时检测状态：-1=初始, 0=未检测到, 1=已检测到（用于避免重复刷新状态文字）。 */
     private volatile int lastLiveState = -1;
+    private int loggedFrameW = 0;
+    private int loggedFrameH = 0;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -130,9 +145,19 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void bindUseCases() {
-        // 预览与分析统一用 4:3，保证 overlay 的 fillCenter 映射和 PreviewView 的裁剪一致
+        // 启动时按 1920x1440 -> 1280x960 -> 640x480 顺序查询后置摄像头支持的分析尺寸，
+        // 选中第一个支持的档位后整个生命周期固定使用。
+        // 预览与分析共用同一个 selector 保证画面比例一致（fitCenter）。
+        // 检测侧固定把输入缩到一半（见 Scanner_CV::detect），分辨率越高送进 ONNX 的图越大，
+        // 实时检测耗时会上升；回退规则用 CLOSEST_LOWER_THEN_HIGHER，尽量避免跳到超大尺寸。
+        final Size target = pickResolution();
+        loggedFrameW = 0;
+        loggedFrameH = 0;
+        Log.i("ScanLab", "bind target=" + target.getWidth() + "x" + target.getHeight());
         final ResolutionSelector selector = new ResolutionSelector.Builder()
                 .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                .setResolutionStrategy(new ResolutionStrategy(
+                        target, ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER))
                 .build();
 
         final Preview preview = new Preview.Builder()
@@ -157,6 +182,47 @@ public class MainActivity extends AppCompatActivity {
         } catch (Exception e) {
             binding.statusText.setText("相机绑定失败: " + e.getMessage());
         }
+    }
+
+    /**
+     * 按预设档位从高到低查询后置摄像头的 Camera2 分析输出尺寸（YUV_420_888），
+     * 返回第一个支持的预设档位；查询失败或都不支持时返回最低档 640x480，
+     * 由 CameraX 的 fallback 规则兜底。
+     */
+    private Size pickResolution() {
+        final Size lowest = PRESET_RESOLUTIONS[PRESET_RESOLUTIONS.length - 1];
+        try {
+            final CameraManager cm = (CameraManager) getSystemService(Context.CAMERA_SERVICE);
+            if (cm != null) {
+                for (String id : cm.getCameraIdList()) {
+                    final CameraCharacteristics cc = cm.getCameraCharacteristics(id);
+                    final Integer facing = cc.get(CameraCharacteristics.LENS_FACING);
+                    if (facing == null || facing != CameraCharacteristics.LENS_FACING_BACK) {
+                        continue;
+                    }
+                    final StreamConfigurationMap scm = cc.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
+                    final Size[] sizes = scm != null ? scm.getOutputSizes(ImageFormat.YUV_420_888) : null;
+                    if (sizes == null) {
+                        break;
+                    }
+                    for (Size preset : PRESET_RESOLUTIONS) {
+                        for (Size s : sizes) {
+                            final int longSide = Math.max(s.getWidth(), s.getHeight());
+                            final int shortSide = Math.min(s.getWidth(), s.getHeight());
+                            if (longSide == preset.getWidth() && shortSide == preset.getHeight()) {
+                                Log.i("ScanLab", "resolution pick=" + preset.getWidth() + "x" + preset.getHeight());
+                                return preset;
+                            }
+                        }
+                    }
+                    break;
+                }
+            }
+        } catch (Throwable t) {
+            Log.w("ScanLab", "query camera sizes failed", t);
+        }
+        Log.i("ScanLab", "resolution pick=" + lowest.getWidth() + "x" + lowest.getHeight() + " (fallback)");
+        return lowest;
     }
 
     private void analyzeFrame(ImageProxy image) {
@@ -192,6 +258,14 @@ public class MainActivity extends AppCompatActivity {
                 });
             }
             return;
+        }
+
+        final int fw = frame.getWidth();
+        final int fh = frame.getHeight();
+        if (fw != loggedFrameW || fh != loggedFrameH) {
+            loggedFrameW = fw;
+            loggedFrameH = fh;
+            Log.i("ScanLab", "analysis frame=" + fw + "x" + fh);
         }
 
         if (isCapture) {
